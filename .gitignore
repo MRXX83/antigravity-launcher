@@ -1,0 +1,41 @@
+# Build & Distribution
+build/
+dist/
+*.spec.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Runtime & Logs
+configs.json
+*.log
+*_log.txt
+core_log.txt
+tun_log.txt
+*.pid
+*.tmp
+*.zip
+running_xray.json
+running_singbox.json
+.write_test
+webview_cache/
+
+# Agent / Internal / Local Scratch Artifacts
+.agents/
+DESIGN_SYSTEM_RULES.md
+TEST_INFRA.md
+TEST_READY.md
+tests/preview.html
+tests/gen_preview.py
+tests/*.png
+tests/old_launcher_*
+tests/_*
+
+# Large Core Binaries (downloadable / local)
+core/*.exe
+core/*.dat
+core/*.dll
+wintun.dll
