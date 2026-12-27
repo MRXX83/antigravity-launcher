@@ -154,7 +154,7 @@ def stop_proxy(proxy_port=10850):
         return can_bind_port(proxy_port) and can_bind_port(socks_port)
 
 
-def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, enable_system_proxy=True):
+def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, enable_system_proxy=True, direct_rules=None):
     """Generate configuration, validate it, and execute Xray core as a detached background daemon."""
     with _core_lock:
         stop_proxy(proxy_port)
@@ -169,7 +169,13 @@ def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, en
         phys_ip = get_physical_ip()
 
         try:
-            xray_cfg = build_xray_config(link_url, proxy_port=proxy_port, socks_port=socks_port, physical_ip=phys_ip)
+            xray_cfg = build_xray_config(
+                link_url,
+                proxy_port=proxy_port,
+                socks_port=socks_port,
+                physical_ip=phys_ip,
+                direct_rules=direct_rules
+            )
             with open(RUNNING_XRAY_CONFIG, "w", encoding="utf-8") as f:
                 json.dump(xray_cfg, f, indent=2)
         except Exception as e:
@@ -248,10 +254,19 @@ def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, en
 
             try:
                 extra_domains = list(DIRECT_DOMAINS)
-                for d in xray_cfg.get("routing", {}).get("rules", [{}])[0].get("domain", []):
-                    if d not in extra_domains:
-                        extra_domains.append(d)
-                sb_cfg = build_singbox_config(xray_socks_port=socks_port, direct_domains=extra_domains)
+                extra_ips = []
+                for rule in xray_cfg.get("routing", {}).get("rules", []):
+                    for d in rule.get("domain", []):
+                        if d not in extra_domains:
+                            extra_domains.append(d)
+                    for ip in rule.get("ip", []):
+                        if ip not in extra_ips:
+                            extra_ips.append(ip)
+                sb_cfg = build_singbox_config(
+                    xray_socks_port=socks_port,
+                    direct_domains=extra_domains,
+                    direct_ips=extra_ips
+                )
                 with open(RUNNING_SINGBOX_CONFIG, "w", encoding="utf-8") as f:
                     json.dump(sb_cfg, f, indent=2)
 

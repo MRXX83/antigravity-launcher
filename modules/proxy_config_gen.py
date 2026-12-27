@@ -17,11 +17,49 @@ from .constants import (
 )
 
 
+def _classify_direct_rules(direct_rules: Optional[List[str]]):
+    """Split user direct rules into (domains, ips) lists for Xray/Sing-box."""
+    domains: List[str] = []
+    ips: List[str] = []
+    for raw in (direct_rules or []):
+        item = str(raw or "").strip().strip('"').strip("'").strip()
+        if not item:
+            continue
+        low = item.lower()
+        if low.startswith("geoip:"):
+            if item not in ips:
+                ips.append(item)
+            continue
+        if low.startswith(("domain:", "full:", "regexp:", "geosite:", "keyword:")):
+            if item not in domains:
+                domains.append(item)
+            continue
+        clean = item.strip("[]")
+        try:
+            ipaddress.ip_address(clean)
+            if clean not in ips:
+                ips.append(clean)
+            continue
+        except ValueError:
+            pass
+        try:
+            net = str(ipaddress.ip_network(clean, strict=False))
+            if net not in ips:
+                ips.append(net)
+            continue
+        except ValueError:
+            pass
+        if item not in domains:
+            domains.append(item)
+    return domains, ips
+
+
 def build_xray_config(
     link_url: str,
     proxy_port: int = DEFAULT_PROXY_PORT,
     socks_port: int = DEFAULT_SOCKS_PORT,
-    physical_ip: Optional[str] = None
+    physical_ip: Optional[str] = None,
+    direct_rules: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
     Builds the complete Xray JSON configuration dictionary from a proxy link URL.
@@ -31,6 +69,7 @@ def build_xray_config(
         proxy_port: HTTP inbound port (default: 10850)
         socks_port: SOCKS5 inbound port (default: 10851)
         physical_ip: Optional physical IPv4 address for socket binding / VPN bypass
+        direct_rules: Optional user-defined direct domains/IPs/CIDRs
         
     Returns:
         dict: Complete Xray JSON configuration ready for serialization
@@ -55,6 +94,14 @@ def build_xray_config(
             direct_ips.append(clean_addr)
         except ValueError:
             direct_domains.append(server_address)
+
+    extra_domains, extra_ips = _classify_direct_rules(direct_rules)
+    for d in extra_domains:
+        if d not in direct_domains:
+            direct_domains.append(d)
+    for ip in extra_ips:
+        if ip not in direct_ips:
+            direct_ips.append(ip)
 
     routing_rules = [
         {
@@ -111,7 +158,8 @@ def build_singbox_config(
     interface_name: str = TUN_INTERFACE_NAME,
     inet4_address: str = TUN_IPV4_ADDRESS,
     dev_processes: Optional[List[str]] = None,
-    direct_domains: Optional[List[str]] = None
+    direct_domains: Optional[List[str]] = None,
+    direct_ips: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
     Builds the complete Sing-box TUN configuration dictionary.
@@ -122,12 +170,95 @@ def build_singbox_config(
         inet4_address: Virtual IPv4 subnet allocation (default: "172.20.0.1/28")
         dev_processes: List of executable names routed through proxy
         direct_domains: List of domains routed directly
+        direct_ips: Optional list of IPs/CIDRs routed directly
         
     Returns:
         dict: Complete Sing-box TUN JSON configuration ready for serialization
     """
     procs = dev_processes if dev_processes is not None else list(DEV_PROCESSES)
-    domains = direct_domains if direct_domains is not None else list(DIRECT_DOMAINS)
+    raw_domains = direct_domains if direct_domains is not None else list(DIRECT_DOMAINS)
+    domains = []
+    suffixes = []
+    for d in raw_domains:
+        ds = str(d).strip()
+        if not ds or ds.lower().startswith(("geosite:", "regexp:", "keyword:")):
+            continue
+        if ds.lower().startswith("domain:"):
+            val = ds.split(":", 1)[1].strip()
+            if val and val not in suffixes:
+                suffixes.append(val)
+        elif ds.lower().startswith("full:"):
+            val = ds.split(":", 1)[1].strip()
+            if val and val not in domains:
+                domains.append(val)
+        elif ds not in domains:
+            domains.append(ds)
+
+    ip_cidrs = []
+    for raw_ip in (direct_ips or []):
+        ips = str(raw_ip).strip().strip("[]")
+        if not ips or ips.lower().startswith("geoip:"):
+            continue
+        try:
+            ip_obj = ipaddress.ip_address(ips)
+            cidr = f"{ips}/32" if ip_obj.version == 4 else f"{ips}/128"
+            if cidr not in ip_cidrs:
+                ip_cidrs.append(cidr)
+            continue
+        except ValueError:
+            pass
+        try:
+            net = str(ipaddress.ip_network(ips, strict=False))
+            if net not in ip_cidrs:
+                ip_cidrs.append(net)
+        except ValueError:
+            pass
+
+    dns_rules = []
+    if domains or suffixes:
+        rule_obj: Dict[str, Any] = {"server": "dns-direct"}
+        if domains:
+            rule_obj["domain"] = domains
+        if suffixes:
+            rule_obj["domain_suffix"] = suffixes
+        dns_rules.append(rule_obj)
+    dns_rules.extend([
+        {
+            "process_name": procs,
+            "server": "dns-remote"
+        },
+        {
+            "outbound": "any",
+            "server": "dns-direct"
+        }
+    ])
+
+    route_rules: List[Dict[str, Any]] = [
+        {
+            "protocol": "dns",
+            "outbound": "dns-out"
+        },
+        {
+            "domain": ["antigravity-unleash.goog", "domain:antigravity-unleash.goog"],
+            "outbound": "direct"
+        },
+    ]
+    if domains or suffixes:
+        rd_rule: Dict[str, Any] = {"outbound": "direct"}
+        if domains:
+            rd_rule["domain"] = domains
+        if suffixes:
+            rd_rule["domain_suffix"] = suffixes
+        route_rules.append(rd_rule)
+    if ip_cidrs:
+        route_rules.append({
+            "ip_cidr": ip_cidrs,
+            "outbound": "direct"
+        })
+    route_rules.append({
+        "process_name": procs,
+        "outbound": "xray-socks"
+    })
 
     return {
         "log": {"level": "warn"},
@@ -144,20 +275,7 @@ def build_singbox_config(
                     "detour": "direct"
                 }
             ],
-            "rules": [
-                {
-                    "domain": domains,
-                    "server": "dns-direct"
-                },
-                {
-                    "process_name": procs,
-                    "server": "dns-remote"
-                },
-                {
-                    "outbound": "any",
-                    "server": "dns-direct"
-                }
-            ]
+            "rules": dns_rules
         },
         "inbounds": [
             {
@@ -190,24 +308,7 @@ def build_singbox_config(
         "route": {
             "auto_detect_interface": True,
             "final": "direct",
-            "rules": [
-                {
-                    "protocol": "dns",
-                    "outbound": "dns-out"
-                },
-                {
-                    "domain": ["antigravity-unleash.goog", "domain:antigravity-unleash.goog"],
-                    "outbound": "direct"
-                },
-                {
-                    "domain": domains,
-                    "outbound": "direct"
-                },
-                {
-                    "process_name": procs,
-                    "outbound": "xray-socks"
-                }
-            ]
+            "rules": route_rules
         }
     }
 

@@ -46,6 +46,7 @@ def load_settings():
         "antigravity_path": "",
         "openbot_path": "",
         "core_path": "",
+        "direct_rules": [],
         "configs": get_default_configs()
     }
 
@@ -191,3 +192,32 @@ def import_bulk_configs(raw_text):
     if added:
         save_settings(settings)
     return len(added), added
+
+
+def parse_direct_rules(raw_input):
+    """Parse newline/comma-separated direct IP/domain rules into a clean deduplicated list."""
+    if isinstance(raw_input, list):
+        tokens = [str(item) for item in raw_input]
+    else:
+        tokens = str(raw_input or "").replace("\r", "\n").replace(";", ",").replace("\n", ",").split(",")
+
+    cleaned = []
+    seen = set()
+    for tok in tokens:
+        item = tok.strip().strip('"').strip("'").strip()
+        if not item:
+            continue
+        key = item.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(item)
+    return cleaned
+
+
+def set_direct_rules(raw_input):
+    """Save user direct IP/domain bypass rules atomically and return the normalized list."""
+    rules = parse_direct_rules(raw_input)
+    settings = load_settings()
+    settings["direct_rules"] = rules
+    save_settings(settings)
+    return rules

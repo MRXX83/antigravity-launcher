@@ -311,6 +311,12 @@
       transform: translateY(-1px);
     }
 
+    .dock-secondary-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
     .btn-launch-openbot {
       width: 100%;
       height: 34px;
@@ -318,17 +324,37 @@
       background: rgba(56, 189, 248, 0.14);
       border: 1px solid rgba(56, 189, 248, 0.35);
       color: #7dd3fc;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 700;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 5px;
       transition: all 0.16s ease;
     }
 
     .btn-launch-openbot:hover {
       background: rgba(56, 189, 248, 0.24);
+    }
+
+    .btn-launch-muse {
+      width: 100%;
+      height: 34px;
+      border-radius: 10px;
+      background: rgba(168, 85, 247, 0.14);
+      border: 1px solid rgba(168, 85, 247, 0.38);
+      color: #d8b4fe;
+      font-size: 11px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: all 0.16s ease;
+    }
+
+    .btn-launch-muse:hover {
+      background: rgba(168, 85, 247, 0.24);
     }
 
     .dock-links {
@@ -785,10 +811,16 @@
         <svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
         <span>اجرای Antigravity IDE</span>
       </button>
-      <button type="button" class="btn-launch-openbot" onclick="launchOpenBotProxy()">
-        <svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-        <span>اجرای OpenBot با پروکسی</span>
-      </button>
+      <div class="dock-secondary-grid">
+        <button type="button" class="btn-launch-openbot" onclick="launchOpenBotProxy()">
+          <svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <span>OpenBot</span>
+        </button>
+        <button type="button" class="btn-launch-muse" onclick="launchMuseProxy()">
+          <svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <span>Muse</span>
+        </button>
+      </div>
       <div class="dock-links">
         <button type="button" onclick="launchAntigravityDirect()">اجرای مستقیم</button>
         <button type="button" id="btnIdePath" onclick="browseAntigravityPath()" title="انتخاب مسیر Antigravity.exe">مسیر IDE ⚙</button>
@@ -825,9 +857,27 @@
         <span class="diag-label">سلامت مسیر گوگل / OAuth:</span>
         <strong class="diag-val" id="diagStatus">آماده بررسی</strong>
       </div>
-      <button type="button" class="btn-diag" onclick="runAiDiag()">تست مسیر AI</button>
+      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+        <button type="button" class="btn-diag" id="btnDirectRules" onclick="openDirectModal()">Direct (<span id="directCount">0</span>)</button>
+        <button type="button" class="btn-diag" onclick="runAiDiag()">تست مسیر AI</button>
+      </div>
     </div>
   </main>
+
+  <!-- Direct Bypass List Modal -->
+  <div class="modal-overlay" id="directModal">
+    <div class="modal-box">
+      <div class="modal-title">لیست دامنه‌ها و IPهای مستقیم (Direct)</div>
+      <div style="font-size:11px; color:var(--text-muted); line-height:1.6;">
+        هر خط یا جداشده با کاما (<code>,</code>). مثال: <code>domain:ir</code> ، <code>example.com</code> ، <code>192.168.1.0/24</code> ، <code>geoip:ir</code>
+      </div>
+      <textarea id="directRulesInput" class="input-field" rows="6" placeholder="domain:ir&#10;192.168.1.0/24&#10;example.com" style="direction:ltr; font-family: var(--font-mono); resize:vertical;"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn-diag" onclick="closeDirectModal()">انصراف</button>
+        <button type="button" class="btn-cmd-primary" onclick="saveDirectRules()">ذخیره و اعمال</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Add Node Modal -->
   <div class="modal-overlay" id="addModal">
@@ -854,7 +904,8 @@
       configs: [],
       latencies: {},
       antigravity_path: '',
-      antigravity_found: false
+      antigravity_found: false,
+      direct_rules: []
     };
 
     let searchQuery = '';
@@ -1014,6 +1065,10 @@
       const obBtn = document.getElementById('btnObPath');
       if (obBtn) {
         obBtn.title = appState.openbot_path ? appState.openbot_path : 'OpenBot.exe یافت نشد — کلیک برای انتخاب';
+      }
+      const dCount = document.getElementById('directCount');
+      if (dCount) {
+        dCount.innerText = Array.isArray(appState.direct_rules) ? appState.direct_rules.length : 0;
       }
 
       const filtered = appState.configs.filter(cfg => {
@@ -1231,6 +1286,21 @@
       }
     }
 
+    async function launchMuseProxy() {
+      showToast('در حال راه‌اندازی پروکسی و اجرای Muse...');
+      const res = await callPy('launch_muse', true, appState.active_id, appState.enable_tun);
+      const st = await callPy('get_status');
+      if (st) appState.is_running = st.is_running;
+      renderAll();
+      if (res && res.success) {
+        showToast(res.message || 'Muse با موفقیت اجرا شد.');
+      } else {
+        const msg = (res && res.message) ? res.message : 'خطای نامشخص';
+        showToast('خطا: ' + msg);
+        alert('خطا در اجرای Muse با پروکسی:\n' + msg);
+      }
+    }
+
     function filterOrDetect(val) {
       const v = String(val || '').trim();
       const low = v.toLowerCase();
@@ -1313,6 +1383,28 @@
 
     function openAddModal() { document.getElementById('addModal').classList.add('open'); }
     function closeAddModal() { document.getElementById('addModal').classList.remove('open'); }
+
+    function openDirectModal() {
+      const inp = document.getElementById('directRulesInput');
+      if (inp) {
+        inp.value = (appState.direct_rules || []).join('\n');
+      }
+      document.getElementById('directModal').classList.add('open');
+    }
+    function closeDirectModal() { document.getElementById('directModal').classList.remove('open'); }
+
+    async function saveDirectRules() {
+      const raw = document.getElementById('directRulesInput').value;
+      const res = await callPy('set_direct_rules', raw);
+      if (res && res.success) {
+        appState.direct_rules = res.rules || [];
+        renderAll();
+        closeDirectModal();
+        showToast(res.restarted ? `لیست Direct ذخیره شد (${res.count}) و هسته ری‌استارت شد.` : `لیست Direct ذخیره شد (${res.count} مورد).`);
+      } else {
+        alert('خطا در ذخیره لیست Direct.');
+      }
+    }
 
     async function submitNewNode() {
       const name = document.getElementById('nodeNameInput').value.trim();

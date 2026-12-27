@@ -18,7 +18,7 @@ from .proxy_core import (
 )
 
 
-def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, enable_system_proxy=True):
+def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, enable_system_proxy=True, direct_rules=None):
     """
     High-level daemon starter.
     Resolves Xray core binary via get_xray_path and invokes proxy_core.
@@ -33,7 +33,8 @@ def start_proxy(link_url, proxy_port=10850, core_path=None, enable_tun=False, en
         proxy_port=proxy_port,
         core_path=xray_bin,
         enable_tun=enable_tun,
-        enable_system_proxy=enable_system_proxy
+        enable_system_proxy=enable_system_proxy,
+        direct_rules=direct_rules
     )
 
 

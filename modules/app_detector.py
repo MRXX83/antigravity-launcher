@@ -81,6 +81,33 @@ def find_default_openbot(saved_path=None):
     """Instant detection of OpenBot.exe across standard paths and shortcuts."""
     return _find_app_executable("OpenBot.exe", ["OpenBot", "openbot"], "openbot", saved_path)
 
+
+def find_default_muse():
+    """Detect Microsoft Store / MSIX Muse AppUserModelID from Desktop shortcuts (no hardcoded user path)."""
+    user_profile = os.environ.get("USERPROFILE", "")
+    shortcut_dirs = [
+        os.path.join(user_profile, "Desktop"),
+        os.path.join(os.environ.get("PUBLIC", r"C:\Users\Public"), "Desktop"),
+    ]
+    for sdir in shortcut_dirs:
+        if not os.path.exists(sdir):
+            continue
+        candidate = os.path.join(sdir, "Muse.lnk")
+        if os.path.exists(candidate):
+            try:
+                with open(candidate, "rb") as f:
+                    data = f.read()
+                text_u16 = "".join(
+                    s.decode("utf-16le", "ignore") + "\n"
+                    for s in re.findall(b"(?:[\\x20-\\x7e]\\x00){5,}", data)
+                )
+                m = re.search(r"(Facebook\.Muse_[A-Za-z0-9]+![A-Za-z0-9_]+)", text_u16)
+                if m:
+                    return m.group(1)
+            except Exception:
+                pass
+    return "Facebook.Muse_8xx8rvfyw5nnt!App"
+
 def prompt_browse_antigravity():
     """Trigger a topmost native Win32 file picker to locate Antigravity.exe without Tkinter."""
     try:
@@ -95,6 +122,8 @@ def prompt_browse_antigravity():
 
 __all__ = [
     "find_default_antigravity",
+    "find_default_openbot",
+    "find_default_muse",
     "prompt_browse_antigravity",
     "parse_lnk_fast",
 ]

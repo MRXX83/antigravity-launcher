@@ -158,6 +158,8 @@ class GatewayBridge:
                 self.settings["openbot_path"] = ob_p
                 config_store.save_settings(self.settings)
 
+        muse_id = app_detector.find_default_muse()
+
         return {
             "is_running": is_running,
             "active_id": active_id,
@@ -170,6 +172,9 @@ class GatewayBridge:
             "antigravity_found": bool(app_p and os.path.exists(app_p)),
             "openbot_path": ob_p or "",
             "openbot_found": bool(ob_p and os.path.exists(ob_p)),
+            "muse_app_id": muse_id or "",
+            "muse_found": bool(muse_id),
+            "direct_rules": self.settings.get("direct_rules", []),
         }
 
     def browse_antigravity_path(self):
@@ -217,7 +222,8 @@ class GatewayBridge:
                         proxy_port=self.port,
                         core_path=self.settings.get("core_path"),
                         enable_tun=self.settings.get("enable_tun", False),
-                        enable_system_proxy=self.settings.get("enable_system_proxy", True)
+                        enable_system_proxy=self.settings.get("enable_system_proxy", True),
+                        direct_rules=self.settings.get("direct_rules", [])
                     )
                 threading.Thread(target=_restart, daemon=True).start()
         return True
@@ -235,10 +241,32 @@ class GatewayBridge:
                         proxy_port=self.port,
                         core_path=self.settings.get("core_path"),
                         enable_tun=self.settings.get("enable_tun", False),
-                        enable_system_proxy=self.settings.get("enable_system_proxy", True)
+                        enable_system_proxy=self.settings.get("enable_system_proxy", True),
+                        direct_rules=self.settings.get("direct_rules", [])
                     )
                 threading.Thread(target=_restart_tun, daemon=True).start()
         return True
+
+    def set_direct_rules(self, raw_rules):
+        rules = config_store.set_direct_rules(raw_rules)
+        self.settings["direct_rules"] = rules
+        restarted = False
+        if proxy_daemon.is_core_running(self.port):
+            cid = self.settings.get("active_config_id", "")
+            cfg = next((c for c in self.settings.get("configs", []) if c["id"] == cid), None)
+            if cfg:
+                def _restart_direct():
+                    proxy_daemon.start_proxy(
+                        cfg["url"],
+                        proxy_port=self.port,
+                        core_path=self.settings.get("core_path"),
+                        enable_tun=self.settings.get("enable_tun", False),
+                        enable_system_proxy=self.settings.get("enable_system_proxy", True),
+                        direct_rules=rules
+                    )
+                threading.Thread(target=_restart_direct, daemon=True).start()
+                restarted = True
+        return {"success": True, "rules": rules, "count": len(rules), "restarted": restarted}
 
     def set_system_proxy_mode(self, enabled):
         self.settings["enable_system_proxy"] = bool(enabled)
@@ -264,7 +292,8 @@ class GatewayBridge:
             proxy_port=self.port,
             core_path=self.settings.get("core_path"),
             enable_tun=bool(tun_mode),
-            enable_system_proxy=self.settings.get("enable_system_proxy", True)
+            enable_system_proxy=self.settings.get("enable_system_proxy", True),
+            direct_rules=self.settings.get("direct_rules", [])
         )
         return {"success": ok, "message": msg}
 
@@ -401,6 +430,40 @@ class GatewayBridge:
             "success": ok,
             "message": msg
         }
+
+    def launch_muse(self, with_proxy, cid, tun_mode):
+        if with_proxy:
+            start_res = self.start_core(cid, tun_mode)
+            if not start_res.get("success"):
+                return {
+                    "success": False,
+                    "message": start_res.get("message", "خطا در راه‌اندازی هسته پروکسی.")
+                }
+            if self.settings.get("enable_system_proxy", True):
+                system_proxy.set_system_proxy(True, f"127.0.0.1:{self.port}")
+
+        muse_id = app_detector.find_default_muse()
+        if not muse_id:
+            return {
+                "success": False,
+                "error": "not_found",
+                "message": "برنامه Muse روی سیستم پیدا نشد."
+            }
+
+        try:
+            import subprocess
+            subprocess.Popen(
+                ["explorer.exe", f"shell:AppsFolder\\{muse_id}"],
+                creationflags=subprocess.CREATE_NO_WINDOW
+            )
+            if with_proxy and not self.settings.get("enable_system_proxy", True) and not bool(tun_mode):
+                return {
+                    "success": True,
+                    "message": "Muse اجرا شد. برای عبور ترافیک برنامه‌های Store، System Proxy یا TUN را فعال کنید."
+                }
+            return {"success": True, "message": "Muse با موفقیت اجرا شد."}
+        except Exception as e:
+            return {"success": False, "message": f"خطا در اجرای Muse: {e}"}
 
     def add_node(self, *args, **kwargs):
         url = ""
